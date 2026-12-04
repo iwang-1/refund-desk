@@ -6,3 +6,4 @@ web/test-results/
 worker/build/
 worker/.gradle/
 worker/.kotlin/
+.build/
