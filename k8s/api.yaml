@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: refund-api, labels: { app: refund-api } }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: refund-api } }
+  template:
+    metadata: { labels: { app: refund-api } }
+    spec:
+      volumes: [{ name: tmp, emptyDir: {} }]
+      containers:
+        - name: api
+          image: refund-api:dev
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8080 }]
+          env:
+            - { name: AWS_ENDPOINT, value: "http://host.docker.internal:4566" }
+            - { name: REFUNDS_TABLE, value: "__TABLE__" }
+            - { name: STATE_MACHINE_ARN, value: "__SM__" }
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 2 }
+          livenessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]   # gunicorn worker heartbeat files need a writable tmp
+          securityContext: { runAsNonRoot: true, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: refund-api }
+spec:
+  selector: { app: refund-api }
+  ports: [{ port: 80, targetPort: 8080 }]

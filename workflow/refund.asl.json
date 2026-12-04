@@ -1,0 +1,33 @@
+{
+  "Comment": "Refund: validate -> mark processing -> hand to payments worker and wait for its callback (with timeout) -> done",
+  "StartAt": "CheckAmount",
+  "States": {
+    "CheckAmount": {
+      "Type": "Choice",
+      "Choices": [{ "And": [{ "Variable": "$.amount_cents", "NumericGreaterThan": 0 }, { "Variable": "$.amount_cents", "NumericLessThanEquals": 100000 }], "Next": "MarkProcessing" }],
+      "Default": "MarkRejected"
+    },
+    "MarkRejected": {
+      "Type": "Task", "Resource": "arn:aws:states:::dynamodb:updateItem", "End": true,
+      "Parameters": { "TableName": "${TABLE}", "Key": { "pk": { "S.$": "$.refund_id" } },
+        "UpdateExpression": "SET #s = :r", "ExpressionAttributeNames": { "#s": "status" }, "ExpressionAttributeValues": { ":r": { "S": "REJECTED" } } }
+    },
+    "MarkProcessing": {
+      "Type": "Task", "Resource": "arn:aws:states:::dynamodb:updateItem", "ResultPath": null, "Next": "SendToPayments",
+      "Parameters": { "TableName": "${TABLE}", "Key": { "pk": { "S.$": "$.refund_id" } },
+        "UpdateExpression": "SET #s = :p", "ConditionExpression": "#s = :req", "ExpressionAttributeNames": { "#s": "status" },
+        "ExpressionAttributeValues": { ":p": { "S": "PROCESSING" }, ":req": { "S": "REQUESTED" } } },
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed" }]
+    },
+    "SendToPayments": {
+      "Type": "Task", "Resource": "arn:aws:states:::sqs:sendMessage.waitForTaskToken", "TimeoutSeconds": ${TIMEOUT}, "ResultPath": "$.payment", "End": true,
+      "Parameters": { "QueueUrl": "${QUEUE}", "MessageBody": { "refund_id.$": "$.refund_id", "amount_cents.$": "$.amount_cents", "task_token.$": "$$.Task.Token" } },
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "MarkFailed" }]
+    },
+    "MarkFailed": {
+      "Type": "Task", "Resource": "arn:aws:states:::dynamodb:updateItem", "End": true,
+      "Parameters": { "TableName": "${TABLE}", "Key": { "pk": { "S.$": "$.refund_id" } },
+        "UpdateExpression": "SET #s = :f", "ExpressionAttributeNames": { "#s": "status" }, "ExpressionAttributeValues": { ":f": { "S": "FAILED" } } }
+    }
+  }
+}
