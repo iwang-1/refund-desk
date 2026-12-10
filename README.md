@@ -1,14 +1,20 @@
 # refund-desk
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 A small refunds platform wired like a payments back-office, run entirely locally (LocalStack for AWS, kind for Kubernetes).
 
-```
+## Architecture
+
+```text
 React UI ──> Flask API ──> DynamoDB (refund + idempotency record, one transaction)
                 │
                 └──> Step Functions: validate amount ─> mark PROCESSING (conditional write)
                           ─> SQS payments queue (waitForTaskToken, timeout) ─> Kotlin worker ─> SendTaskSuccess
                           (any failure/timeout ─> FAILED;  poison messages redrive to a DLQ after 3 receives)
 ```
+
+## What's inside
 
 - **API (`api/app.py`, Python/Flask)** - `POST /refunds` requires an `Idempotency-Key`: the key record and the refund are created in one DynamoDB transaction, so a retry returns the original refund (200), and reusing a key with a different body returns 409. Input is type-checked. The refund id doubles as the Step Functions execution name.
 - **Workflow (`workflow/refund.asl.json`)** - amount policy choice (>0 and <= $1,000, else REJECTED), conditional `REQUESTED -> PROCESSING`, then an SQS `waitForTaskToken` hand-off with a timeout so a worker outage ends in FAILED rather than hanging.
@@ -20,7 +26,7 @@ React UI ──> Flask API ──> DynamoDB (refund + idempotency record, one tr
 ## Tests
 `pytest` (needs LocalStack on :4566, the built worker jar, Docker/kind for the K8s test): happy path -> SETTLED, decline recorded, out-of-policy REJECTED with nothing queued, idempotent replay/conflict with exactly one workflow run, worker outage -> FAILED by timeout, and the API deployed to a kind cluster completing a refund through the Service. `web/`: `npx playwright test` drives the real UI against the full local stack.
 
-```
+```sh
 docker compose up -d
 (cd worker && docker run --rm -v "$PWD":/home/gradle/project -w /home/gradle/project gradle:8.10-jdk17 gradle test shadowJar)
 python -m venv .venv && .venv/bin/pip install flask boto3 pytest requests gunicorn && .venv/bin/pytest
